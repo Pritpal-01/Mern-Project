@@ -38,6 +38,29 @@ A local-first MERN starter for building AI assets from business knowledge. It is
 
 The client uses Vite's `/api` development proxy to reach Express.
 
+## Deploy on Vercel
+
+This repository is configured as one Vercel project: the Vite client is built into `client/dist`, and requests under `/api` are handled by an Express function. The API reuses a cached MongoDB connection between function invocations.
+
+1. Create a MongoDB Atlas database and copy its connection string. A local `127.0.0.1` MongoDB URI cannot be reached from Vercel. Configure Atlas network access for Vercel's outbound connections, preferably with static egress IPs where available; if you use Atlas's `0.0.0.0/0` allowlist, use a strong database password and a least-privilege database user.
+2. Import `Pritpal-01/Mern-Project` in Vercel. Keep the **Root Directory** at the repository root. The build command and output directory are configured in `vercel.json`; Vercel should install dependencies from the root `package-lock.json`.
+3. Add these environment variables in the Vercel project settings for the environments you intend to deploy:
+
+   - `MONGODB_URI`: the MongoDB Atlas connection string
+   - `JWT_SECRET`: a long, randomly generated secret
+   - `CLIENT_ORIGIN`: the exact HTTPS origin shown for your Vercel deployment, with no trailing slash
+   - `ADMIN_EMAIL`: the email address to promote when that user registers
+   - `AI_KEY_ENCRYPTION_KEY`: a stable 32-byte base64 secret; keep it backed up and unchanged so saved personal keys remain decryptable
+   - `AI_API_KEY`: optional app-wide OpenAI-compatible API key
+   - `AI_BASE_URL` and `AI_MODEL`: optional provider URL and model overrides
+   - `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_CONNECT_COUNTRY`, and `STRIPE_PLATFORM_FEE_PERCENT`: set these only when enabling Stripe
+
+   Generate secrets locally without sharing them: `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`. Do not put production credentials in Git or in `vercel.json`.
+4. Deploy, then check `https://<your-domain>/api/health`. Register using the configured `ADMIN_EMAIL` to create the first administrator.
+5. To enable Stripe, configure the platform's webhook URL as `https://<your-domain>/api/billing/webhook` and add its signing secret as `STRIPE_WEBHOOK_SECRET`. Use Stripe test-mode credentials while validating checkout and webhook behavior.
+
+Vercel Functions accept request bodies up to 4.5 MB by default, while the app's upload parser allows files up to 10 MB. To support larger uploads, enable Fluid Compute and the 20 MiB request-body beta as described in [Vercel's Function limits](https://vercel.com/docs/functions/limitations#request-body-size); otherwise uploads can be rejected before reaching Express. This MVP also lacks production-grade rate limiting and CSRF protections, so validate the deployment with test billing and complete a security review before exposing it broadly or enabling live payments.
+
 ## Selling Suites with Stripe Connect
 
 Morrow plan subscriptions, AI token top-ups, and creator Suite sales use the Stripe platform account; Suite seller payouts still use Stripe Connect. To enable them, create a Stripe platform account and enable Stripe Connect for your platform. Paid Suites require the seller to have an active Morrow subscription. Buyer runs use the seller's personal OpenAI key when present; otherwise the seller's Morrow token allowance/top-ups are charged for use of the app-wide key. OpenAI usage on a personal key is billed directly to that creator. In `server/.env`, add your **test-mode** platform secret key and set the country where your connected sellers are registered:

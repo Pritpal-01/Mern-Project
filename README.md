@@ -7,36 +7,40 @@ A local-first MERN starter for building AI assets from business knowledge. It is
 - Node.js 20.19+ or 22.12+
 - npm
 - MongoDB running locally, or a MongoDB Atlas connection string
-- An OpenAI-compatible API key to run Flows and Agents
+- Stripe credentials if enabling marketplace or Morrow subscription billing
+- Optional personal OpenAI keys; the app-wide `AI_API_KEY` supports the free monthly allowance for workspace tools and active Morrow subscribers
 
 ## Setup
 
 1. Copy `server/.env.example` to `server/.env` if you have not already created the file.
 2. Set `MONGODB_URI` and replace `JWT_SECRET` with a long random value.
-3. Add your provider settings to `server/.env`:
+3. Generate a 32-byte encryption secret for creator API keys and add it, plus optional shared-provider settings, to `server/.env`:
 
    ```env
-   AI_API_KEY=your-provider-key
+   AI_API_KEY=your-app-wide-fallback-key
+   AI_KEY_ENCRYPTION_KEY=your-generated-base64-secret
    AI_BASE_URL=https://api.openai.com/v1
    AI_MODEL=gpt-4o-mini
    ```
 
-   `AI_BASE_URL` should be the provider API base URL (without `/chat/completions`). Keep the key only on the server and never commit or share the `.env` file. Other OpenAI-compatible providers may use a different base URL and model.
+   Generate the encryption secret in PowerShell with `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`. Keep this value stable: changing it makes previously saved creator keys unreadable. Users can save personal OpenAI keys under **Workspace → OpenAI API key**; keys are checked against the configured provider and encrypted on the server. If model listing is restricted, validation sends a one-token test request that may incur a tiny provider charge. Personal keys are always tried first. Without a personal key, users get the configured monthly free shared-key allowance for their own Flows and Agents; Morrow subscribers can also use the app-wide key for Suite selling and buyer runs. `AI_BASE_URL` is the OpenAI-compatible API base URL (without `/chat/completions`), and `AI_MODEL` selects the model used for runs. Never commit or share `.env`. For a hosted deployment, set both keys in the server's environment settings and preserve `AI_KEY_ENCRYPTION_KEY` across restarts and deployments.
 
-4. From the project folder, install dependencies and start both apps:
+4. Morrow subscription defaults are configurable in `server/.env`: `$10/month` includes `100,000` shared-key tokens; a `$5` top-up adds `50,000` tokens. These counts include prompt and completion tokens. Free accounts get `10,000` shared-key tokens per calendar month (`FREE_AI_MONTHLY_TOKENS`) for their own Flows and Agents, can create up to 10 Flows and Agents combined, and can continue using their personal key. An active Morrow subscription removes that creation limit and allows paid Suite selling; buying a creator's paid Suite remains a separate purchase.
+
+5. From the project folder, install dependencies and start both apps:
 
    ```powershell
    npm install
    npm run dev
    ```
 
-5. Open the Vite URL printed in the terminal (usually <http://localhost:5173>). The API usually runs on <http://localhost:5000>. If the app is already running, `npm run dev` detects it instead of launching a duplicate server.
+6. Open the Vite URL printed in the terminal (usually <http://localhost:5173>). The API usually runs on <http://localhost:5000>. If the app is already running, `npm run dev` detects it instead of launching a duplicate server.
 
 The client uses Vite's `/api` development proxy to reach Express.
 
 ## Selling Suites with Stripe Connect
 
-Paid Suite sales are optional. To enable them, create a Stripe platform account and enable Stripe Connect for your platform. In `server/.env`, add your **test-mode** platform secret key and set the country where your connected sellers are registered:
+Morrow plan subscriptions, AI token top-ups, and creator Suite sales use the Stripe platform account; Suite seller payouts still use Stripe Connect. To enable them, create a Stripe platform account and enable Stripe Connect for your platform. Paid Suites require the seller to have an active Morrow subscription. Buyer runs use the seller's personal OpenAI key when present; otherwise the seller's Morrow token allowance/top-ups are charged for use of the app-wide key. OpenAI usage on a personal key is billed directly to that creator. In `server/.env`, add your **test-mode** platform secret key and set the country where your connected sellers are registered:
 
 ```env
 STRIPE_SECRET_KEY=sk_test_...
@@ -57,7 +61,7 @@ Copy the printed `whsec_...` value into `STRIPE_WEBHOOK_SECRET` and restart the 
 
 ## First administrator
 
-Set `ADMIN_EMAIL` in `server/.env` to the email address that should administer this local instance. Register that address, or sign out and sign back in if it is already registered. The server promotes only that configured email to the `admin` role. Admins can view account and asset totals, change user roles, and suspend/reactivate accounts.
+Set `ADMIN_EMAIL` in `server/.env` to the email address that should administer this local instance. Register that address, or sign out and sign back in if it is already registered. The server promotes only that configured email to the `admin` role. Admins can view account and asset totals, open an account’s billing, asset, run, and Suite activity details, change user roles, and suspend/reactivate accounts.
 
 ## Included features
 
@@ -68,11 +72,13 @@ Set `ADMIN_EMAIL` in `server/.env` to the email address that should administer t
 - Copilot Flows with multi-turn chat history, configurable conversation starters, and an input placeholder
 - Configurable Agents with a chat playground and optional knowledgebase context
 - Branded Suites that bundle SmartForms, Copilots, and Agents behind free access, one-time purchases, or subscriptions
+- Per-creator OpenAI keys encrypted at rest, monthly free shared-key tokens for personal workspace tools, and subscription-gated shared-key use for paid Suites
 - Stripe Connect creator onboarding, destination-charge Checkout, webhook-driven buyer access, and subscription management
+- Morrow $10 monthly plans, 100,000 shared-key token allowance, $5 / 50,000-token top-ups, free-tier asset limits, and paid Suite seller gating
 - Customer purchase library with links to purchased Suites
 - Creator sales dashboard with purchaser details and consent-disclosed Suite activity logs
 - Run history with provider token usage when returned by the provider
-- Admin console for local account management and instance-level totals
+- Admin console for account management, feature/configuration readiness, billing balances and statuses, marketplace purchases, and recent AI usage activity
 - Responsive layout for desktop and mobile
 
 ## Current MVP limits

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Component, Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 
 async function api(path, options = {}) {
@@ -75,6 +75,8 @@ const brandMark = <><span className="brand-symbol">m</span> morrow</>;
 
 const navigation = [
   { id: "overview", label: "Overview", icon: "⌂", group: "WORKSPACE" },
+  { id: "openai-key", label: "OpenAI API key", icon: "⚿", group: "WORKSPACE" },
+  { id: "plan", label: "Plan & usage", icon: "◷", group: "WORKSPACE" },
   { id: "knowledge", label: "Knowledgebases", icon: "▤", group: "BUILD" },
   { id: "flows", label: "Flows", icon: "⇢", group: "BUILD" },
   { id: "agents", label: "Agents", icon: "✳", group: "BUILD" },
@@ -101,7 +103,12 @@ function StatCard({ label, value, note, icon }) {
 }
 
 function Workspace({ user, onLogout }) {
-  const [page, setPage] = useState(() => new URLSearchParams(window.location.search).get("page") === "suites" ? "suites" : "overview");
+  const [page, setPage] = useState(() => {
+    const requested = new URLSearchParams(window.location.search).get("page");
+    const allowedPages = ["suites", "plan", "openai-key"];
+    if (user.role === "admin") allowedPages.push("admin");
+    return allowedPages.includes(requested) ? requested : "overview";
+  });
   const [salesSuiteId, setSalesSuiteId] = useState("");
   const [revision, setRevision] = useState(0);
   const [data, setData] = useState({ knowledge: [], flows: [], agents: [], suites: [], runs: [], summary: null });
@@ -193,6 +200,8 @@ function Workspace({ user, onLogout }) {
         {loading ? <div className="loading">Loading your workspace…</div> : (
           <>
             {page === "overview" && <Overview data={data} user={user} onNavigate={navigate} />}
+            {page === "openai-key" && <OpenAiKeyPage />}
+            {page === "plan" && <PlanPage />}
             {page === "knowledge" && <KnowledgePage items={data.knowledge} onChanged={refresh} />}
             {page === "flows" && <FlowsPage items={data.flows} knowledge={data.knowledge} onChanged={refresh} />}
             {page === "agents" && <AgentsPage items={data.agents} knowledge={data.knowledge} onChanged={refresh} />}
@@ -200,7 +209,7 @@ function Workspace({ user, onLogout }) {
             {page === "purchases" && <PurchasesPage />}
             {page === "sales" && <SalesPage suiteId={salesSuiteId} />}
             {page === "usage" && <UsagePage items={data.runs} />}
-            {page === "admin" && user.role === "admin" && <AdminPage />}
+            {page === "admin" && user.role === "admin" && <AdminErrorBoundary><AdminPage /></AdminErrorBoundary>}
           </>
         )}
       </main>
@@ -236,9 +245,173 @@ function Overview({ data, user, onNavigate }) {
           {recent.length ? recent.map((run) => <div className="recent-row" key={run._id}><span className="run-dot">{run.assetType === "agent" ? "✳" : "⇢"}</span><span><b>{run.assetName}</b><small>{run.assetType} · {new Date(run.createdAt).toLocaleString()}</small></span><i className="run-status">Done</i></div>) : <p className="muted small-copy">Your AI activity will appear here after you run a Flow or chat with an Agent.</p>}
         </article>
       </section>
-      <div className="info-banner"><span>✦</span><p><b>Use your own AI provider.</b> Add an OpenAI-compatible API key in <code>server\.env</code> to run Flows and Agents. The key stays on your server.</p></div>
+      <div className="info-banner"><span>✦</span><p><b>Bring your own OpenAI key or use Morrow AI.</b> Personal keys take priority. Without one, use the monthly free allowance for your own tools; Morrow subscribers get a larger balance and can run Suites.</p><button className="text-button" onClick={() => onNavigate("openai-key")}>Set up key →</button></div>
     </div>
   );
+}
+
+function OpenAiKeyPage() {
+  const [apiKey, setApiKey] = useState("");
+  const [status, setStatus] = useState(null);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    api("/api/workspace/openai-key")
+      .then((result) => { if (active) setStatus(result); })
+      .catch((err) => { if (active) setError(err.message); });
+    return () => { active = false; };
+  }, []);
+
+  async function saveKey(event) {
+    event.preventDefault();
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const result = await api("/api/workspace/openai-key", {
+        method: "PUT",
+        body: JSON.stringify({ apiKey })
+      });
+      setStatus(result);
+      setApiKey("");
+      setNotice("Your OpenAI API key was verified and saved successfully.");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeKey() {
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const result = await api("/api/workspace/openai-key", { method: "DELETE" });
+      setStatus(result);
+      setApiKey("");
+      setNotice("Your saved OpenAI API key was removed.");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <div className="page-content">
+    <PageHeading eyebrow="PROVIDER CONNECTION" title="OpenAI API key" description="Your personal key takes priority for your Flows, Agents, and published Suites." />
+    {error && <Notice kind="error">{error}</Notice>}
+    {notice && <Notice>{notice}</Notice>}
+    <section className="panel form-panel">
+      <div className="section-title"><div><p className="eyebrow">PRIVATE CREDENTIAL</p><h2>{status?.configured ? "Key connected" : "Connect your key"}</h2></div><span className="tag">{status?.configured ? `Saved · ending ${status.lastFour}` : "Not connected"}</span></div>
+      <p className="small-copy muted">Your key is encrypted before it is stored and is never returned to the browser. Personal keys are always used first. Without one, you can use the app's shared key for your own tools with the monthly free allowance; a Morrow subscription enables shared-key runs for Suites and includes a larger token balance. Personal-key runs are billed by OpenAI to your account.</p>
+      <form className="stack-form" onSubmit={saveKey}>
+        <Field label={status?.configured ? "Replace API key" : "API key"} hint="We'll verify it before saving. If model listing is restricted, a one-token test request may incur a tiny provider charge. Saving replaces the current key.">
+          <input type="password" autoComplete="new-password" maxLength="512" required value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder="Paste your OpenAI API key" />
+        </Field>
+        <div className="form-actions"><button className="button primary" disabled={busy || !apiKey.trim()}>{busy ? "Verifying…" : status?.configured ? "Verify & replace key" : "Verify & save key"}</button>{status?.configured && <button className="button subtle" type="button" disabled={busy} onClick={removeKey}>Remove key</button>}</div>
+      </form>
+    </section>
+  </div>;
+}
+
+function PlanPage() {
+  const [plan, setPlan] = useState(null);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState("");
+
+  async function loadPlan() {
+    const result = await api("/api/billing/plan");
+    setPlan(result);
+  }
+
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const sessionId = params.get("session_id");
+        if (params.get("checkout") === "success" && sessionId) {
+          await api(`/api/billing/plan/verify/${encodeURIComponent(sessionId)}`, { method: "POST" });
+          window.history.replaceState({}, "", "/workspace?page=plan");
+          if (active) setNotice("Checkout was verified. Your subscription or token balance may take a moment to update.");
+        } else if (params.get("checkout") === "cancelled") {
+          window.history.replaceState({}, "", "/workspace?page=plan");
+          if (active) setNotice("Checkout was cancelled; no payment was made.");
+        }
+        const result = await api("/api/billing/plan");
+        if (active) setPlan(result);
+      } catch (err) {
+        if (active) setError(err.message);
+      }
+    }
+    load();
+    return () => { active = false; };
+  }, []);
+
+  async function startCheckout(path) {
+    setBusy(path); setError(""); setNotice("");
+    try {
+      const { url } = await api(path, { method: "POST" });
+      window.location.assign(url);
+    } catch (err) {
+      setError(err.message);
+      setBusy("");
+    }
+  }
+
+  async function manageBilling() {
+    setBusy("portal"); setError(""); setNotice("");
+    try {
+      const { url } = await api("/api/billing/plan/portal", { method: "POST" });
+      window.location.assign(url);
+    } catch (err) {
+      setError(err.message);
+      setBusy("");
+    }
+  }
+
+  async function refreshPlan() {
+    setError(""); setNotice("");
+    try { await loadPlan(); } catch (err) { setError(err.message); }
+  }
+
+  const stripeReady = Boolean(plan?.stripeConfigured && plan?.stripeWebhookConfigured);
+
+  return <div className="page-content">
+    <PageHeading eyebrow="MORROW BILLING" title="Plan & usage" description="Manage your Morrow subscription and app-provided AI token balance." action={<button className="button subtle" disabled={!plan} onClick={refreshPlan}>Refresh</button>} />
+    {error && <Notice kind="error">{error}</Notice>}
+    {notice && <Notice>{notice}</Notice>}
+    {!plan ? <p className="muted small-copy">Loading plan and usage…</p> : <>
+      <section className="stats">
+        <StatCard label="Morrow plan" value={plan.active ? "Active" : "Free"} note={plan.status === "inactive" ? "No active subscription" : plan.status} icon="◷" />
+        <StatCard
+          label={plan.active ? "Included tokens left" : "Free tokens left"}
+          value={(plan.active ? plan.includedTokensRemaining : plan.freeTokensRemaining).toLocaleString()}
+          note={plan.active
+            ? `${plan.includedTokens.toLocaleString()} tokens each paid month`
+            : `${plan.freeMonthlyTokens.toLocaleString()} tokens each month for your own tools`}
+          icon="✦"
+        />
+        <StatCard label="Top-up tokens" value={plan.topUpTokensRemaining.toLocaleString()} note="Purchased shared-key balance" icon="＋" />
+        <StatCard label="Flows + Agents" value={`${plan.ownAssetCount} / ${plan.freeAssetLimit}`} note={plan.active ? "Paid plan: no creation cap" : "Free plan combined limit"} icon="⇢" />
+      </section>
+      <section className="panel section-block">
+        <div className="section-title"><div><p className="eyebrow">MORROW SUBSCRIPTION</p><h2>{plan.active ? "Your plan is active" : "Upgrade your workspace"}</h2></div><span className="tag">{formatMoney(plan.planPriceCents)} / month</span></div>
+        <p className="small-copy muted">Free accounts can create up to {plan.freeAssetLimit} Flows and Agents combined and get {plan.freeMonthlyTokens.toLocaleString()} shared-key tokens each month for their own tools, or use a personal OpenAI key. The Morrow plan removes that creation limit, enables paid Suite selling, and includes {plan.includedTokens.toLocaleString()} shared-key tokens each month. Suite purchases remain separate.</p>
+        {!plan.globalKeyConfigured && <Notice kind="error">The app administrator has not configured the shared AI_API_KEY. Personal keys still work; shared-key runs need that server setting.</Notice>}
+        {!plan.stripeConfigured && <Notice kind="error">Stripe billing is not configured. Add STRIPE_SECRET_KEY before subscribing or buying token top-ups.</Notice>}
+        {plan.stripeConfigured && !plan.stripeWebhookConfigured && <Notice kind="error">Add STRIPE_WEBHOOK_SECRET and configure the Stripe webhook before subscribing or buying token top-ups.</Notice>}
+        <div className="form-actions">
+          {!plan.active && <button className="button primary" disabled={Boolean(busy) || !stripeReady} onClick={() => startCheckout("/api/billing/plan/checkout")}>{busy ? "Opening Stripe…" : `Subscribe · ${formatMoney(plan.planPriceCents)} / month`}</button>}
+          {plan.active && <button className="button primary" disabled={Boolean(busy) || !plan.globalKeyConfigured || !stripeReady} onClick={() => startCheckout("/api/billing/tokens/checkout")}>{busy ? "Opening Stripe…" : `Buy ${plan.topUpTokens.toLocaleString()} tokens · ${formatMoney(plan.topUpPriceCents)}`}</button>}
+          {plan.hasStripeCustomer && <button className="button subtle" disabled={Boolean(busy)} onClick={manageBilling}>{busy === "portal" ? "Opening…" : "Manage billing"}</button>}
+        </div>
+      </section>
+      <Notice>Shared-key usage counts prompt and completion tokens. Free tokens reset monthly and only cover your own Flows and Agents; after they run out, add a personal key or subscribe. Morrow subscribers use their included balance first, then purchased top-up tokens. A personal API key always takes priority and is billed directly by OpenAI.</Notice>
+      {plan.currentPeriodEnd && <p className="small-copy muted">Current billing period ends {new Date(plan.currentPeriodEnd).toLocaleDateString()}.</p>}
+    </>}
+  </div>;
 }
 
 function KnowledgePage({ items, onChanged }) {
@@ -814,39 +987,165 @@ function UsagePage({ items }) {
   </div>;
 }
 
+class AdminErrorBoundary extends Component {
+  state = { error: null };
+
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+
+  componentDidCatch(error) {
+    console.error("Admin console rendering failed:", error);
+  }
+
+  render() {
+    if (this.state.error) {
+      return <div className="page-content">
+        <PageHeading eyebrow="PLATFORM CONTROL" title="Admin console" description="The admin view encountered a rendering error." />
+        <Notice kind="error">Admin console error: {this.state.error.message || "Unknown rendering error."}</Notice>
+        <button className="button subtle" onClick={() => this.setState({ error: null })}>Try again</button>
+      </div>;
+    }
+    return this.props.children;
+  }
+}
+
+function AdminUserDetails({ item, loading, error }) {
+  if (loading) return <p className="small-copy muted">Loading account details…</p>;
+  if (error) return <Notice kind="error">{error}</Notice>;
+  if (!item) return null;
+
+  return <div className="admin-user-details">
+    <div className="section-title">
+      <div><p className="eyebrow">ACCOUNT DETAILS</p><h3>{item.user.name}</h3><p className="small-copy muted">{item.user.email} · Joined {new Date(item.user.createdAt).toLocaleDateString()}</p></div>
+      <div className="tag-row"><span className="tag">{item.user.role}</span><span className="tag">{item.user.status}</span><span className="tag">{item.billing.subscriptionStatus} plan</span></div>
+    </div>
+    <div className="admin-user-detail-grid">
+      <article><small>Knowledge bases</small><b>{item.assets.knowledgeBases}</b></article>
+      <article><small>Flows</small><b>{item.assets.flows}</b></article>
+      <article><small>Agents</small><b>{item.assets.agents}</b></article>
+      <article><small>Suites</small><b>{item.assets.suites}</b></article>
+      <article><small>Free tokens remaining</small><b>{item.billing.freeTokensRemaining.toLocaleString()}</b></article>
+      <article><small>Included tokens remaining</small><b>{item.billing.includedTokensRemaining.toLocaleString()}</b></article>
+      <article><small>Top-up tokens remaining</small><b>{item.billing.topUpTokensRemaining.toLocaleString()}</b></article>
+      <article><small>Subscription period ends</small><b>{item.billing.currentPeriodEnd ? new Date(item.billing.currentPeriodEnd).toLocaleDateString() : "—"}</b></article>
+    </div>
+    <div className="section-block">
+      <h4>Recent AI runs</h4>
+      {item.recentRuns.length ? <div className="table-scroll"><table><thead><tr><th>Tool</th><th>Type</th><th>Tokens</th><th>Status</th><th>When</th></tr></thead><tbody>{item.recentRuns.map((run) => <tr key={run._id}>
+        <td><b>{run.assetName}</b></td><td>{run.assetType}</td><td>{run.tokens.toLocaleString()}</td><td><span className="tag">{run.status}</span></td><td>{new Date(run.createdAt).toLocaleString()}</td>
+      </tr>)}</tbody></table></div> : <p className="small-copy muted">No AI runs recorded for this account.</p>}
+    </div>
+    <div className="section-block">
+      <h4>Recent Suite purchases and sales</h4>
+      {item.recentPurchases.length ? <div className="table-scroll"><table><thead><tr><th>Role</th><th>Suite</th><th>Type</th><th>Status</th><th>When</th></tr></thead><tbody>{item.recentPurchases.map((purchase) => <tr key={purchase._id}>
+        <td>{purchase.role}</td><td><b>{purchase.suiteName}</b></td><td>{purchase.saleMode === "subscription" ? "Subscription" : "One-time"}</td><td><span className="tag">{purchase.status}</span></td><td>{new Date(purchase.createdAt).toLocaleDateString()}</td>
+      </tr>)}</tbody></table></div> : <p className="small-copy muted">No Suite purchases or sales recorded for this account.</p>}
+    </div>
+  </div>;
+}
+
 function AdminPage() {
-  const [summary, setSummary] = useState(null);
+  const [overview, setOverview] = useState(null);
   const [users, setUsers] = useState([]);
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState("");
   const [revision, setRevision] = useState(0);
+  const [selectedUserId, setSelectedUserId] = useState("");
+  const [userDetails, setUserDetails] = useState(null);
+  const [detailsError, setDetailsError] = useState("");
+  const [detailsLoading, setDetailsLoading] = useState(false);
   useEffect(() => {
-    Promise.all([api("/api/admin/summary"), api("/api/admin/users")])
-      .then(([stats, userList]) => { setSummary(stats.counts); setUsers(userList.items); })
+    Promise.all([api("/api/admin/overview"), api("/api/admin/users")])
+      .then(([stats, userList]) => { setOverview(stats); setUsers(userList.items); })
       .catch((err) => setError(err.message));
   }, [revision]);
+  useEffect(() => {
+    if (!selectedUserId) {
+      setUserDetails(null);
+      setDetailsError("");
+      setDetailsLoading(false);
+      return undefined;
+    }
+    let cancelled = false;
+    setUserDetails(null);
+    setDetailsError("");
+    setDetailsLoading(true);
+    api(`/api/admin/users/${selectedUserId}`)
+      .then(({ item }) => { if (!cancelled) setUserDetails(item); })
+      .catch((err) => { if (!cancelled) setDetailsError(err.message); })
+      .finally(() => { if (!cancelled) setDetailsLoading(false); });
+    return () => { cancelled = true; };
+  }, [selectedUserId]);
+  const summary = overview?.counts;
+  const configuration = overview?.configuration;
+  const refresh = () => { setError(""); setRevision((value) => value + 1); };
+  const billingStatuses = ["active", "trialing", "past_due", "incomplete", "canceled", "unpaid", "inactive"];
+  const purchaseStatuses = ["active", "pending", "past_due", "canceled", "expired", "failed", "refunded"];
+  const statusCount = (items, status) => items?.[status] || 0;
   async function updateUser(user, patch) {
     setBusyId(user._id); setError("");
     try {
-      await api(`/api/admin/users/${user._id}`, { method: "PATCH", body: JSON.stringify({ role: patch.role || user.role, status: patch.status || user.status }) });
+      const { item: updatedUser } = await api(`/api/admin/users/${user._id}`, { method: "PATCH", body: JSON.stringify({ role: patch.role || user.role, status: patch.status || user.status }) });
+      setUserDetails((current) => current?.user.id === user._id ? { ...current, user: { ...current.user, ...updatedUser } } : current);
       setRevision((value) => value + 1);
     } catch (err) { setError(err.message); } finally { setBusyId(""); }
   }
   return <div className="page-content">
-    <PageHeading eyebrow="PLATFORM CONTROL" title="Admin console" description="Manage workspace accounts and monitor the local instance." />
+    <PageHeading eyebrow="PLATFORM CONTROL" title="Admin console" description="Platform activity, feature configuration, billing, and account management." action={<button className="button subtle" onClick={refresh}>Refresh overview</button>} />
     {error && <Notice kind="error">{error}</Notice>}
     <section className="stats admin-stats">
-      <StatCard label="Accounts" value={summary?.users} note={`${summary?.activeUsers ?? "—"} active`} icon="♧" />
-      <StatCard label="AI assets" value={summary ? summary.knowledgeBases + summary.flows + summary.agents + summary.suites : "—"} note="Knowledge, Flows, Agents & Suites" icon="✳" />
+      <StatCard label="Accounts" value={summary?.users} note={`${summary?.activeUsers ?? "—"} active · ${summary?.suspendedUsers ?? "—"} suspended`} icon="♧" />
+      <StatCard label="AI assets" value={summary ? summary.knowledgeBases + summary.flows + summary.agents + summary.suites : "—"} note={`${summary?.publishedSuites ?? "—"} published · ${summary?.paidSuites ?? "—"} paid Suites`} icon="✳" />
       <StatCard label="AI runs" value={summary?.runs} note="Recorded generations" icon="◷" />
+      <StatCard label="Purchases" value={summary?.purchases} note={`${summary?.uniqueBuyers ?? "—"} buyers · ${summary?.uniqueSellers ?? "—"} sellers`} icon="＋" />
+    </section>
+    <section className="panel table-panel section-block">
+      <div className="section-title"><div><p className="eyebrow">PLATFORM CONFIGURATION</p><h2>Feature readiness</h2></div></div>
+      {!configuration ? <p className="small-copy muted">Loading configuration…</p> : <>
+        <div className="card-grid">
+          <article className="asset-card"><div className="asset-card-top"><b>AI provider</b><span className="tag">{configuration.ai.sharedKeyConfigured ? "Ready" : "Not configured"}</span></div><p>Shared-key fallback for free usage and subscribed Suite runs.</p><div className="card-meta"><span>{configuration.ai.model}</span><span>{configuration.ai.providerBaseUrl}</span></div></article>
+          <article className="asset-card"><div className="asset-card-top"><b>Personal key encryption</b><span className="tag">{configuration.ai.personalKeyEncryptionConfigured ? "Ready" : "Not configured"}</span></div><p>Creator OpenAI keys are encrypted before storage.</p><div className="card-meta"><span>Encryption secret is never displayed</span></div></article>
+          <article className="asset-card"><div className="asset-card-top"><b>Stripe payments</b><span className="tag">{configuration.stripe.secretKeyConfigured ? "Ready" : "Not configured"}</span></div><p>Platform billing and Suite Checkout.</p><div className="card-meta"><span>Webhook {configuration.stripe.webhookConfigured ? "configured" : "missing"}</span><span>Connect {configuration.stripe.connectCountry}</span></div></article>
+          <article className="asset-card"><div className="asset-card-top"><b>Morrow plan</b><span className="tag">Monthly</span></div><p>Platform subscription pricing and shared-key allowance.</p><div className="card-meta"><span>{formatMoney(configuration.plans.monthlyPriceCents)} · {configuration.plans.monthlyIncludedTokens.toLocaleString()} tokens</span></div></article>
+          <article className="asset-card"><div className="asset-card-top"><b>AI top-ups</b><span className="tag">Stripe billing</span></div><p>Extra shared-key usage for subscribed accounts.</p><div className="card-meta"><span>{formatMoney(configuration.plans.topUpPriceCents)} · {configuration.plans.topUpTokens.toLocaleString()} tokens</span></div></article>
+          <article className="asset-card"><div className="asset-card-top"><b>Free tier</b><span className="tag">{configuration.plans.freeAssetLimit} assets</span></div><p>Monthly shared-key allowance and workspace creation cap.</p><div className="card-meta"><span>{configuration.plans.freeMonthlyTokens.toLocaleString()} tokens/month</span></div></article>
+        </div>
+        <p className="small-copy muted">Stripe platform fee setting: {configuration.stripe.platformFeePercent ?? "—"}%. This dashboard does not display API keys or encryption secrets.</p>
+      </>}
+    </section>
+    <section className="panel table-panel section-block">
+      <div className="section-title"><div><p className="eyebrow">BILLING & USAGE</p><h2>Account balances and statuses</h2></div></div>
+      <div className="two-column">
+        <div className="table-scroll"><table><thead><tr><th>Morrow subscription</th><th>Accounts</th></tr></thead><tbody>{billingStatuses.map((status) => <tr key={status}><td><span className="tag">{status}</span></td><td>{overview?.billing.subscriptionsByStatus?.[status]?.accounts || 0}</td></tr>)}</tbody></table></div>
+        <div className="table-scroll"><table><thead><tr><th>Suite purchase</th><th>Records</th></tr></thead><tbody>{purchaseStatuses.map((status) => <tr key={status}><td><span className="tag">{status}</span></td><td>{statusCount(overview?.billing.purchasesByStatus, status)}</td></tr>)}</tbody></table></div>
+      </div>
+      <div className="stats section-block">
+        <StatCard label="Free tokens remaining" value={overview?.billing.tokenBalances.freeTokensRemaining?.toLocaleString()} note="Across free accounts" icon="✦" />
+        <StatCard label="Morrow tokens remaining" value={overview?.billing.tokenBalances.includedTokensRemaining?.toLocaleString()} note="Included plan balances" icon="✦" />
+        <StatCard label="Top-up tokens remaining" value={overview?.billing.tokenBalances.topUpTokensRemaining?.toLocaleString()} note="Purchased shared-key balance" icon="＋" />
+      </div>
+      <p className="small-copy muted">Purchase records do not store historical transaction amounts, so this overview reports purchase counts and statuses rather than estimated sales revenue.</p>
+    </section>
+    <section className="panel table-panel section-block">
+      <div className="section-title"><div><p className="eyebrow">ACTIVITY</p><h2>AI runs · last 7 days (UTC)</h2></div></div>
+      {overview?.activity.lastSevenDays.length ? <div className="table-scroll"><table><thead><tr><th>Date</th><th>Runs</th><th>Prompt tokens</th><th>Completion tokens</th><th>Total tokens</th></tr></thead><tbody>{overview.activity.lastSevenDays.map((day) => <tr key={day._id}><td>{day._id}</td><td>{day.runs}</td><td>{day.promptTokens.toLocaleString()}</td><td>{day.completionTokens.toLocaleString()}</td><td>{(day.promptTokens + day.completionTokens).toLocaleString()}</td></tr>)}</tbody></table></div> : <EmptyState icon="◷" title="No recent runs" description="AI run activity will appear here once tools are used." />}
+    </section>
+    <section className="panel table-panel section-block">
+      <div className="section-title"><div><p className="eyebrow">LATEST EVENTS</p><h2>Recent AI runs</h2></div><span className="count-pill">Latest {overview?.activity.recentRuns.length || 0}</span></div>
+      {overview?.activity.recentRuns.length ? <div className="table-scroll"><table><thead><tr><th>Account</th><th>Tool</th><th>Suite</th><th>Type</th><th>Tokens</th><th>When</th></tr></thead><tbody>{overview.activity.recentRuns.map((run) => <tr key={run._id}><td>{run.owner?.name || "Deleted account"}<small className="table-sub">{run.owner?.email}</small></td><td><b>{run.assetName}</b></td><td>{run.suite?.name || "Workspace"}</td><td>{run.assetType}</td><td>{run.tokens.toLocaleString()}</td><td>{new Date(run.createdAt).toLocaleString()}</td></tr>)}</tbody></table></div> : <EmptyState icon="◷" title="No runs yet" description="Recorded generations will appear here." />}
+    </section>
+    <section className="panel table-panel section-block">
+      <div className="section-title"><div><p className="eyebrow">MARKETPLACE</p><h2>Recent Suite purchases</h2></div><span className="count-pill">Latest {overview?.recentPurchases.length || 0}</span></div>
+      {overview?.recentPurchases.length ? <div className="table-scroll"><table><thead><tr><th>Buyer</th><th>Suite</th><th>Seller</th><th>Type</th><th>Status</th><th>When</th></tr></thead><tbody>{overview.recentPurchases.map((purchase) => <tr key={purchase._id}><td>{purchase.buyer?.name || "Deleted account"}<small className="table-sub">{purchase.buyer?.email}</small></td><td><b>{purchase.suite?.name || "Deleted Suite"}</b></td><td>{purchase.seller?.name || "Deleted account"}</td><td>{purchase.saleMode === "subscription" ? "Subscription" : "One-time"}</td><td><span className="tag">{purchase.status}</span></td><td>{new Date(purchase.createdAt).toLocaleString()}</td></tr>)}</tbody></table></div> : <EmptyState icon="＋" title="No purchases yet" description="Suite Checkout records will appear here." />}
     </section>
     <section className="panel table-panel admin-users"><div className="section-title"><div><p className="eyebrow">ACCOUNT MANAGEMENT</p><h2>Users</h2></div><span className="count-pill">Latest {users.length}</span></div>
-      {users.length ? <div className="table-scroll"><table><thead><tr><th>Account</th><th>Role</th><th>Status</th><th>Joined</th></tr></thead><tbody>{users.map((item) => <tr key={item._id}>
-        <td><b>{item.name}</b><small className="table-sub">{item.email}</small></td>
+      {users.length ? <div className="table-scroll"><table><thead><tr><th>Account</th><th>Role</th><th>Status</th><th>Joined</th></tr></thead><tbody>{users.map((item) => <Fragment key={item._id}><tr>
+        <td><button className="table-user-button" type="button" aria-expanded={selectedUserId === item._id} aria-controls={`user-details-${item._id}`} onClick={() => setSelectedUserId((current) => current === item._id ? "" : item._id)}><b>{item.name}</b><small className="table-sub">{item.email}</small></button></td>
         <td><select className="table-select" aria-label={`Role for ${item.email}`} value={item.role} disabled={busyId === item._id} onChange={(e) => updateUser(item, { role: e.target.value })}><option value="user">User</option><option value="admin">Admin</option></select></td>
         <td><select className="table-select" aria-label={`Status for ${item.email}`} value={item.status} disabled={busyId === item._id} onChange={(e) => updateUser(item, { status: e.target.value })}><option value="active">Active</option><option value="suspended">Suspended</option></select></td>
         <td>{new Date(item.createdAt).toLocaleDateString()}</td>
-      </tr>)}</tbody></table></div> : <EmptyState icon="♧" title="No accounts yet" description="New registered accounts will appear here." />}
+      </tr>{selectedUserId === item._id && <tr className="admin-user-detail-row"><td colSpan="4"><div id={`user-details-${item._id}`}><AdminUserDetails item={userDetails?.user.id === item._id ? userDetails : null} loading={detailsLoading} error={detailsError} /></div></td></tr>}</Fragment>)}</tbody></table></div> : <EmptyState icon="♧" title="No accounts yet" description="New registered accounts will appear here." />}
       <p className="small-copy muted">Set ADMIN_EMAIL in server/.env before registering the first administrator. Never expose this console publicly without production security review.</p>
     </section>
   </div>;
@@ -1012,7 +1311,7 @@ function PublicSuite({ user }) {
       {checkoutError && <Notice kind="error">{checkoutError}</Notice>}
       {suite.saleMode !== "free" && !hasAccess && <Notice>Purchase this Suite to unlock its SmartForms, Copilots, and Agents. The tools below stay locked until your purchase is confirmed.</Notice>}
       {suite.saleMode !== "free" && <section className="creator-data-notice">
-        <Notice>The Suite creator can view your account name and email, submitted form answers or chat prompts, and AI responses from your runs. Avoid entering sensitive information.</Notice>
+        <Notice>The Suite creator can view your account name and email, submitted form answers or chat prompts, and AI responses from your runs. Your inputs are sent to OpenAI using the creator's personal key if saved, or Morrow's shared key when available. Avoid entering sensitive information.</Notice>
         {hasAccess && <label className="seller-consent"><input type="checkbox" checked={sellerDataConsent} onChange={(event) => setSellerDataConsent(event.target.checked)} /> I understand the creator can review my tool activity.</label>}
       </section>}
       <div className="public-assets-list">

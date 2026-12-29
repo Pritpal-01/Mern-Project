@@ -1,11 +1,22 @@
 import { Router } from "express";
 import mongoose from "mongoose";
+import Agent from "../models/Agent.js";
+import Flow from "../models/Flow.js";
 import Purchase from "../models/Purchase.js";
 import RunLog from "../models/RunLog.js";
 import Suite from "../models/Suite.js";
 import User from "../models/User.js";
 import { requireAuth } from "../middleware/requireAuth.js";
 import { hasSuiteAccess } from "../services/marketAccess.js";
+import {
+  getAccountBilling,
+  getMorrowPlanStatus,
+  grantAiTokenTopUp,
+  hasActiveMorrowPlan,
+  isMorrowPlanActive,
+  morrowBillingConfig,
+  syncMorrowSubscription
+} from "../services/morrowBilling.js";
 import { subscriptionPurchaseStatus } from "../services/subscriptionStatus.js";
 import { getStripe, stripeConfigured } from "../services/stripeClient.js";
 
@@ -25,6 +36,40 @@ function platformFeePercent() {
 
 function stripeId(value) {
   return typeof value === "string" ? value : value?.id || "";
+}
+
+async function processMorrowCheckoutSession(stripe, session) {
+  const billingType = session.metadata?.morrowBillingType;
+  const userId = session.metadata?.userId;
+  if (!["morrow_plan", "ai_topup"].includes(billingType) || !validId(userId)) return false;
+
+  if (billingType === "morrow_plan") {
+    if (session.mode !== "subscription") return false;
+    const subscriptionId = stripeId(session.subscription);
+    if (subscriptionId) {
+      const subscription = await stripe.subscriptions.retrieve(subscriptionId);
+      await syncMorrowSubscription(
+        subscription,
+        ["paid", "no_payment_required"].includes(session.payment_status) ? stripeId(subscription.latest_invoice) : ""
+      );
+    }
+    return true;
+  }
+
+  if (session.mode !== "payment" || session.payment_status !== "paid") return true;
+  const tokens = Number(session.metadata?.tokens);
+  if (!Number.isSafeInteger(tokens) || tokens <= 0) {
+    const error = new Error("The AI token top-up Checkout metadata is invalid.");
+    error.status = 400;
+    throw error;
+  }
+  await grantAiTokenTopUp({
+    userId,
+    sessionId: session.id,
+    tokens,
+    customerId: stripeId(session.customer)
+  });
+  return true;
 }
 
 async function saveCheckoutSession(session, eventType) {
@@ -124,7 +169,7 @@ async function handleStripeEvent(event) {
   const stripe = getStripe();
   const object = event.data.object;
   if (event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded") {
-    await saveCheckoutSession(object, event.type);
+    if (!await processMorrowCheckoutSession(stripe, object)) await saveCheckoutSession(object, event.type);
   } else if (event.type === "checkout.session.expired") {
     await Purchase.updateOne({ stripeCheckoutSessionId: object.id, status: "pending" }, { $set: { status: "expired" } });
   } else if (event.type === "checkout.session.async_payment_failed") {
@@ -134,9 +179,11 @@ async function handleStripeEvent(event) {
     if (subscriptionId) {
       const subscription = await stripe.subscriptions.retrieve(subscriptionId);
       await updateSubscription(stripe, subscription, event.type);
+      await syncMorrowSubscription(subscription, event.type === "invoice.paid" ? object.id : "");
     }
   } else if (event.type === "customer.subscription.updated" || event.type === "customer.subscription.deleted") {
     await updateSubscription(stripe, object, event.type);
+    await syncMorrowSubscription(object);
   } else if (event.type === "charge.refunded" && object.refunded && object.payment_intent) {
     await Purchase.updateOne(
       { stripePaymentIntentId: stripeId(object.payment_intent), saleMode: "one_time" },
@@ -173,6 +220,154 @@ router.post("/webhook", async (req, res, next) => {
 });
 
 router.use(requireAuth);
+
+router.get("/plan", async (req, res, next) => {
+  try {
+    const [flows, agents] = await Promise.all([
+      Flow.countDocuments({ owner: req.userId }),
+      Agent.countDocuments({ owner: req.userId })
+    ]);
+    const plan = await getMorrowPlanStatus(req.userId, flows + agents);
+    return res.json({
+      ...plan,
+      stripeConfigured: stripeConfigured(),
+      stripeWebhookConfigured: Boolean(process.env.STRIPE_WEBHOOK_SECRET)
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.post("/plan/checkout", async (req, res, next) => {
+  try {
+    const account = await getAccountBilling(req.userId);
+    if (isMorrowPlanActive(account)) return res.status(409).json({ message: "Your Morrow subscription is already active." });
+    if (account.stripeSubscriptionId && ["incomplete", "past_due", "unpaid", "active", "trialing"].includes(account.subscriptionStatus)) {
+      return res.status(409).json({ message: "Use Manage billing to resolve your existing Morrow subscription." });
+    }
+    if (!process.env.STRIPE_WEBHOOK_SECRET) {
+      return res.status(503).json({ message: "Configure STRIPE_WEBHOOK_SECRET before accepting Morrow subscription payments." });
+    }
+
+    const config = morrowBillingConfig();
+    const metadata = { morrowBillingType: "morrow_plan", userId: req.userId };
+    const session = await getStripe().checkout.sessions.create({
+      mode: "subscription",
+      line_items: [{
+        quantity: 1,
+        price_data: {
+          currency: config.currency,
+          unit_amount: config.planPriceCents,
+          recurring: { interval: "month" },
+          product_data: {
+            name: "Morrow Studio subscription",
+            description: `${config.includedTokens.toLocaleString()} app AI tokens per month and paid Suite selling`
+          }
+        }
+      }],
+      ...(account.stripeCustomerId
+        ? { customer: account.stripeCustomerId }
+        : { customer_email: req.user.email }),
+      client_reference_id: req.userId,
+      success_url: `${origin()}/workspace?page=plan&checkout=success&session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${origin()}/workspace?page=plan&checkout=cancelled`,
+      metadata,
+      subscription_data: { metadata }
+    });
+    if (!session.url) {
+      const error = new Error("Stripe did not return a Morrow subscription Checkout URL.");
+      error.status = 502;
+      throw error;
+    }
+    return res.json({ url: session.url });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.post("/plan/portal", async (req, res, next) => {
+  try {
+    const account = await getAccountBilling(req.userId);
+    if (!account.stripeCustomerId) return res.status(409).json({ message: "No Morrow billing profile was found. Subscribe first." });
+    const session = await getStripe().billingPortal.sessions.create({
+      customer: account.stripeCustomerId,
+      return_url: `${origin()}/workspace?page=plan`
+    });
+    return res.json({ url: session.url });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.post("/tokens/checkout", async (req, res, next) => {
+  try {
+    const account = await getAccountBilling(req.userId);
+    if (!isMorrowPlanActive(account)) return res.status(402).json({ message: "An active Morrow subscription is required to purchase AI token top-ups." });
+    if (!process.env.AI_API_KEY) return res.status(503).json({ message: "The app's AI_API_KEY is not configured, so shared-key top-ups are unavailable." });
+    if (!process.env.STRIPE_WEBHOOK_SECRET) return res.status(503).json({ message: "Configure STRIPE_WEBHOOK_SECRET before accepting AI token top-up payments." });
+    const config = morrowBillingConfig();
+    const session = await getStripe().checkout.sessions.create({
+      mode: "payment",
+      line_items: [{
+        quantity: 1,
+        price_data: {
+          currency: config.currency,
+          unit_amount: config.topUpPriceCents,
+          product_data: {
+            name: `${config.topUpTokens.toLocaleString()} Morrow AI tokens`,
+            description: "Additional app AI usage tokens"
+          }
+        }
+      }],
+      ...(account.stripeCustomerId
+        ? { customer: account.stripeCustomerId }
+        : { customer_email: req.user.email }),
+      client_reference_id: req.userId,
+      success_url: `${origin()}/workspace?page=plan&checkout=success&session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${origin()}/workspace?page=plan&checkout=cancelled`,
+      metadata: {
+        morrowBillingType: "ai_topup",
+        userId: req.userId,
+        tokens: String(config.topUpTokens)
+      }
+    });
+    if (!session.url) {
+      const error = new Error("Stripe did not return an AI token top-up Checkout URL.");
+      error.status = 502;
+      throw error;
+    }
+    return res.json({ url: session.url });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.post("/plan/verify/:sessionId", async (req, res, next) => {
+  try {
+    if (!req.params.sessionId.startsWith("cs_") || req.params.sessionId.length > 255) {
+      return res.status(400).json({ message: "Checkout session ID is invalid." });
+    }
+    const session = await getStripe().checkout.sessions.retrieve(req.params.sessionId);
+    if (session.metadata?.userId !== req.userId) {
+      return res.status(404).json({ message: "Morrow Checkout session not found." });
+    }
+    if (!await processMorrowCheckoutSession(getStripe(), session)) {
+      return res.status(409).json({ message: "This Checkout session is not for Morrow billing." });
+    }
+    const [flows, agents] = await Promise.all([
+      Flow.countDocuments({ owner: req.userId }),
+      Agent.countDocuments({ owner: req.userId })
+    ]);
+    const plan = await getMorrowPlanStatus(req.userId, flows + agents);
+    return res.json({
+      ...plan,
+      stripeConfigured: stripeConfigured(),
+      stripeWebhookConfigured: Boolean(process.env.STRIPE_WEBHOOK_SECRET)
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
 
 router.get("/connect/status", async (req, res, next) => {
   try {
@@ -243,6 +438,9 @@ router.post("/checkout/:slug", async (req, res, next) => {
     const suite = await Suite.findOne({ slug: req.params.slug, published: true });
     if (!suite) return res.status(404).json({ message: "This published Suite was not found." });
     if (suite.saleMode === "free") return res.status(400).json({ message: "This Suite is free; no checkout is required." });
+    if (!await hasActiveMorrowPlan(suite.owner)) {
+      return res.status(409).json({ message: "The seller's Morrow subscription is inactive, so this Suite is not available for new purchases." });
+    }
     if (await hasSuiteAccess(suite, req.userId)) return res.status(409).json({ message: "You already have access to this Suite." });
     const stripe = getStripe();
     const pending = await Purchase.findOne({ buyer: req.userId, suite: suite._id, status: "pending" }).sort({ createdAt: -1 });

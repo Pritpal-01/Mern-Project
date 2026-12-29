@@ -244,6 +244,8 @@ summary:focus-visible {
   background: #fbfcfb;
   border-right-color: #e5ebe6;
   box-shadow: 4px 0 24px rgb(36 57 45 / 2%);
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
 }
 
 .sidebar > .brand {
@@ -1208,5 +1210,69 @@ tbody tr:hover {
   *::after {
     scroll-behavior: auto !important;
     transition-duration: .01ms !important;
+  }
+}
+
+.table-user-button {
+  display: grid;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.table-user-button:hover b {
+  color: #31695b;
+  text-decoration: underline;
+}
+
+.admin-user-details {
+  padding: 14px;
+  border: 1px solid #e8ebe7;
+  border-radius: 9px;
+  background: #f8faf8;
+}
+
+.admin-user-details h3,
+.admin-user-details h4 {
+  margin: 0 0 6px;
+  color: #37443e;
+}
+
+.admin-user-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.admin-user-detail-grid article {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid #e9ede9;
+  border-radius: 7px;
+  background: #fff;
+}
+
+.admin-user-detail-grid small {
+  color: #87928c;
+  font-size: 9px;
+}
+
+.admin-user-detail-grid b {
+  color: #37443e;
+  font-size: 12px;
+}
+
+.admin-user-detail-row > td {
+  padding: 8px;
+}
+
+@media (max-width: 760px) {
+  .admin-user-detail-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

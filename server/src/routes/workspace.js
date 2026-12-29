@@ -6,10 +6,22 @@ import Flow from "../models/Flow.js";
 import KnowledgeBase from "../models/KnowledgeBase.js";
 import RunLog from "../models/RunLog.js";
 import Suite from "../models/Suite.js";
+import User from "../models/User.js";
 import { optionalAuth, requireAuth } from "../middleware/requireAuth.js";
 import { uploadKnowledgeFile } from "../middleware/upload.js";
 import { executeAgent, executeFlow } from "../services/aiExecution.js";
 import { hasSuiteAccess } from "../services/marketAccess.js";
+import {
+  encryptOpenAiKey,
+  readUserOpenAiKey,
+  resolveUserAiCredential,
+  validateOpenAiKey
+} from "../services/userOpenAiKey.js";
+import {
+  hasActiveMorrowPlan,
+  morrowBillingConfig,
+  requireMorrowPlan
+} from "../services/morrowBilling.js";
 import {
   extractKnowledgeFile,
   MAX_KNOWLEDGEBASE_TEXT_BYTES,
@@ -106,6 +118,25 @@ function suitePricing(input) {
   return { saleMode, priceAmount, currency, billingInterval };
 }
 
+async function ensureFreeAssetLimit(owner) {
+  if (await hasActiveMorrowPlan(owner)) return;
+  const [flows, agents] = await Promise.all([
+    Flow.countDocuments({ owner }),
+    Agent.countDocuments({ owner })
+  ]);
+  const limit = morrowBillingConfig().freeAssetLimit;
+  if (flows + agents >= limit) {
+    const error = new Error(`Free accounts can create up to ${limit} Flows and Agents combined. Subscribe to increase your limit.`);
+    error.status = 402;
+    throw error;
+  }
+}
+
+async function ensureSellerCanSell(owner) {
+  await requireMorrowPlan(owner);
+  await resolveUserAiCredential(owner);
+}
+
 async function getOwnedKnowledgeBase(id, owner) {
   if (!id) return null;
   if (!idIsValid(id)) {
@@ -154,6 +185,45 @@ router.get("/public/suites/:slug", optionalAuth, async (req, res, next) => {
 
 router.use(requireAuth);
 
+router.get("/workspace/openai-key", async (req, res, next) => {
+  try {
+    const apiKey = await readUserOpenAiKey(req.userId);
+    return res.json({ configured: Boolean(apiKey), lastFour: apiKey ? apiKey.slice(-4) : "" });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.put("/workspace/openai-key", async (req, res, next) => {
+  try {
+    const apiKey = trim(req.body.apiKey);
+    if (!apiKey || apiKey.length > 512) {
+      return res.status(400).json({ message: "Enter an OpenAI API key up to 512 characters long." });
+    }
+    await validateOpenAiKey(apiKey);
+    const encrypted = encryptOpenAiKey(apiKey);
+    await User.updateOne({ _id: req.userId }, { $set: encrypted });
+    return res.json({ configured: true, lastFour: apiKey.slice(-4) });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.delete("/workspace/openai-key", async (req, res, next) => {
+  try {
+    await User.updateOne({ _id: req.userId }, {
+      $unset: {
+        openAiKeyCiphertext: "",
+        openAiKeyIv: "",
+        openAiKeyAuthTag: ""
+      }
+    });
+    return res.json({ configured: false, lastFour: "" });
+  } catch (error) {
+    return next(error);
+  }
+});
+
 router.get("/public/suites/:slug/access", async (req, res, next) => {
   try {
     const suite = await Suite.findOne({ slug: req.params.slug });
@@ -182,7 +252,8 @@ router.post("/public/suites/:slug/flows/:flowId/run", async (req, res, next) => 
     }
     const flow = await Flow.findOne({ _id: req.params.flowId, owner: suite.owner }).populate("knowledgeBase");
     if (!flow) return res.status(404).json({ message: "Flow not found." });
-    return res.json(await executeFlow(flow, req.body, req.userId, suite._id));
+    const credential = await resolveUserAiCredential(suite.owner);
+    return res.json(await executeFlow(flow, req.body, req.userId, suite._id, credential));
   } catch (error) {
     return next(error);
   }
@@ -204,7 +275,8 @@ router.post("/public/suites/:slug/agents/:agentId/chat", async (req, res, next) 
     }
     const agent = await Agent.findOne({ _id: req.params.agentId, owner: suite.owner }).populate("knowledgeBase");
     if (!agent) return res.status(404).json({ message: "Agent not found." });
-    return res.json(await executeAgent(agent, req.body, req.userId, suite._id));
+    const credential = await resolveUserAiCredential(suite.owner);
+    return res.json(await executeAgent(agent, req.body, req.userId, suite._id, credential));
   } catch (error) {
     return next(error);
   }
@@ -311,6 +383,7 @@ router.post("/flows", async (req, res, next) => {
     if (!name || name.length > 100 || !prompt || prompt.length > 8000) {
       return res.status(400).json({ message: "A flow name and instructions (up to 8,000 characters) are required." });
     }
+    await ensureFreeAssetLimit(req.userId);
     const knowledgeBase = await getOwnedKnowledgeBase(req.body.knowledgeBaseId, req.userId);
     const fields = flowFields(req.body.fields, mode);
     const steps = flowSteps(req.body.steps, prompt, mode);
@@ -379,7 +452,8 @@ router.post("/flows/:id/run", async (req, res, next) => {
     if (!idIsValid(req.params.id)) return res.status(400).json({ message: "Flow ID is invalid." });
     const flow = await Flow.findOne({ _id: req.params.id, owner: req.userId }).populate("knowledgeBase");
     if (!flow) return res.status(404).json({ message: "Flow not found." });
-    const result = await executeFlow(flow, req.body, req.userId);
+    const credential = await resolveUserAiCredential(req.userId, { allowFreeAllowance: true });
+    const result = await executeFlow(flow, req.body, req.userId, null, credential);
     return res.json(result);
   } catch (error) {
     return next(error);
@@ -402,6 +476,7 @@ router.post("/agents", async (req, res, next) => {
     if (!name || name.length > 100 || !instructions || instructions.length > 8000) {
       return res.status(400).json({ message: "An agent name and instructions (up to 8,000 characters) are required." });
     }
+    await ensureFreeAssetLimit(req.userId);
     const knowledgeBase = await getOwnedKnowledgeBase(req.body.knowledgeBaseId, req.userId);
     const item = await Agent.create({
       owner: req.userId, name, instructions, description: trim(req.body.description),
@@ -453,7 +528,8 @@ router.post("/agents/:id/chat", async (req, res, next) => {
     if (!idIsValid(req.params.id)) return res.status(400).json({ message: "Agent ID is invalid." });
     const agent = await Agent.findOne({ _id: req.params.id, owner: req.userId }).populate("knowledgeBase");
     if (!agent) return res.status(404).json({ message: "Agent not found." });
-    const result = await executeAgent(agent, req.body, req.userId);
+    const credential = await resolveUserAiCredential(req.userId, { allowFreeAllowance: true });
+    const result = await executeAgent(agent, req.body, req.userId, null, credential);
     return res.json(result);
   } catch (error) {
     return next(error);
@@ -477,6 +553,7 @@ router.post("/suites", async (req, res, next) => {
     const name = trim(req.body.name);
     if (!name || name.length > 100) return res.status(400).json({ message: "Enter a suite name under 100 characters." });
     const pricing = suitePricing(req.body);
+    if (pricing.saleMode !== "free") await ensureSellerCanSell(req.userId);
     const flowIds = Array.isArray(req.body.flowIds) ? [...new Set(req.body.flowIds)] : [];
     const agentIds = Array.isArray(req.body.agentIds) ? [...new Set(req.body.agentIds)] : [];
     if ([...flowIds, ...agentIds].some((id) => !idIsValid(id))) return res.status(400).json({ message: "An asset selection is invalid." });
@@ -505,6 +582,7 @@ router.patch("/suites/:id", async (req, res, next) => {
     const item = await Suite.findOne({ _id: req.params.id, owner: req.userId });
     if (!item) return res.status(404).json({ message: "Suite not found." });
     if (typeof req.body.published === "boolean" && Object.keys(req.body).length === 1) {
+      if (req.body.published && item.saleMode !== "free") await ensureSellerCanSell(req.userId);
       item.published = req.body.published;
     } else {
       const name = trim(req.body.name);
@@ -520,6 +598,7 @@ router.patch("/suites/:id", async (req, res, next) => {
       if (flows.length !== flowIds.length || agents.length !== agentIds.length) {
         return res.status(400).json({ message: "Suites can only include assets from your workspace." });
       }
+      if (pricing.saleMode !== "free") await ensureSellerCanSell(req.userId);
       item.name = name;
       item.description = trim(req.body.description);
       item.brandColor = /^#[0-9a-fA-F]{6}$/.test(req.body.brandColor) ? req.body.brandColor : item.brandColor;

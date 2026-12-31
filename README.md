@@ -88,6 +88,7 @@ Set `ADMIN_EMAIL` in `server/.env` to the email address that should administer t
 
 ## Included features
 
+- Public landing page describing the platform, AI options, and account entry points
 - Email/password registration and login with bcrypt password hashes and HTTP-only JWT session cookies
 - User workspace with data scoped to the signed-in account
 - Knowledgebases with pasted text and `.txt`, `.md`, `.csv`, selectable-text `.pdf`, and `.xlsx` source import (10 MB upload cap; `.xlsx` archives are limited to 20 MB expanded XML; 500,000 extracted characters per source; 8 MB total extracted text per knowledgebase)

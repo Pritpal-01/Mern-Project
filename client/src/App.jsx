@@ -73,6 +73,129 @@ function AuthPage({ mode, onLogin }) {
 
 const brandMark = <><span className="brand-symbol">m</span> morrow</>;
 
+function LandingPage({ user }) {
+  const startPath = user ? "/workspace" : "/register";
+  const signInPath = user ? "/workspace" : "/login";
+
+  return <main className="landing-page">
+    <header className="landing-nav">
+      <Link className="brand" to="/" aria-label="Morrow Studio home">{brandMark}</Link>
+      <nav aria-label="Main navigation">
+        <a href="#platform">Platform</a>
+        <a href="#how-it-works">How it works</a>
+        <a href="#your-ai">AI options</a>
+      </nav>
+      <div className="landing-nav-actions">
+        <Link className="landing-sign-in" to={signInPath}>{user ? "Workspace" : "Sign in"}</Link>
+        <Link className="button primary" to={startPath}>{user ? "Open workspace" : "Get started"} <span>→</span></Link>
+      </div>
+    </header>
+
+    <section className="landing-hero">
+      <div className="landing-copy">
+        <p className="landing-eyebrow"><span /> YOUR KNOWLEDGE, PUT TO WORK</p>
+        <h1>Turn what you know into <em>AI tools people can use.</em></h1>
+        <p className="landing-lede">Build focused Flows, Copilots, and Agents from your expertise, then bring them together in a Suite you can share.</p>
+        <div className="landing-hero-actions">
+          <Link className="button primary" to={startPath}>{user ? "Go to your workspace" : "Create your free workspace"} <span>→</span></Link>
+          <a className="landing-secondary-link" href="#platform">Explore the platform <span>↓</span></a>
+        </div>
+        <p className="landing-key-note"><span>✦</span> Bring your own OpenAI key or start with free shared-key usage.</p>
+      </div>
+
+      <div className="landing-demo" role="img" aria-label="A preview of the Morrow Studio workspace for building and publishing AI tools">
+        <div className="landing-demo-glow" />
+        <div className="demo-window">
+          <div className="demo-window-bar"><span className="demo-brand-symbol">m</span><b>morrow studio</b><span className="demo-window-dots">•••</span></div>
+          <div className="demo-workspace">
+            <aside className="demo-sidebar">
+              <small>YOUR WORKSPACE</small>
+              <span className="demo-nav-active"><i>⌂</i> Overview</span>
+              <span><i>▤</i> Knowledge</span>
+              <span><i>⇢</i> Flows</span>
+              <span><i>✳</i> Agents</span>
+              <span><i>▦</i> Suites</span>
+            </aside>
+            <div className="demo-main">
+              <div className="demo-greeting"><div><small>YOUR TOOLKIT</small><b>Ideas, meet action.</b></div><span className="demo-avatar">A</span></div>
+              <div className="demo-stat-row"><span><small>Knowledge</small><b>03 sources</b></span><span><small>AI tools</small><b>04 ready</b></span></div>
+              <div className="demo-flow-card">
+                <div className="demo-card-heading"><span className="demo-flow-icon">⇢</span><span><small>SMARTFORM FLOW</small><b>Launch brief builder</b></span><i>Ready</i></div>
+                <div className="demo-prompt"><small>START WITH A QUESTION</small><span>What are you creating today?</span></div>
+                <div className="demo-progress"><span /><span /><span /></div>
+                <div className="demo-card-footer"><span>Grounded in your brand playbook</span><b>Preview tool ↗</b></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div className="demo-float-card"><span className="demo-publish-icon">↗</span><span><small>READY TO SHARE</small><b>Your Suite, your way</b></span></div>
+        <div className="demo-float-pill"><span>✦</span> Built around your knowledge</div>
+      </div>
+    </section>
+
+    <section className="landing-platform" id="platform">
+      <div className="landing-section-heading">
+        <p className="landing-eyebrow">ONE WORKSPACE, MANY POSSIBILITIES</p>
+        <h2>From what you know to what you can share.</h2>
+        <p>Everything you need to shape your expertise into useful AI experiences.</p>
+      </div>
+      <div className="landing-feature-grid">
+        <article className="landing-feature-card">
+          <span className="landing-feature-icon sage">▤</span>
+          <p className="landing-step-label">01 / KNOWLEDGE</p>
+          <h3>Start with what you know</h3>
+          <p>Gather your source material in Knowledgebases and give your tools a useful foundation.</p>
+        </article>
+        <article className="landing-feature-card">
+          <span className="landing-feature-icon sky">⇢</span>
+          <p className="landing-step-label">02 / BUILD</p>
+          <h3>Make the right kind of tool</h3>
+          <p>Create guided SmartForms, conversational Copilots, and Agents for focused tasks.</p>
+        </article>
+        <article className="landing-feature-card">
+          <span className="landing-feature-icon sand">▦</span>
+          <p className="landing-step-label">03 / SHARE</p>
+          <h3>Bring your tools together</h3>
+          <p>Package your Flows and Agents into a branded Suite and choose how people access it.</p>
+        </article>
+      </div>
+    </section>
+
+    <section className="landing-process" id="how-it-works">
+      <div className="landing-process-inner">
+        <div className="landing-process-intro">
+          <p className="landing-eyebrow">A CLEAR PATH FROM IDEA TO TOOL</p>
+          <h2>Build at your pace.<br /><em>Make it your own.</em></h2>
+          <p>Keep your knowledge, your AI setup, and your published experiences in one place.</p>
+          <Link className="button landing-light-button" to={startPath}>{user ? "Open your workspace" : "Start building"} <span>→</span></Link>
+        </div>
+        <div className="landing-process-steps">
+          <article><span>01</span><div><h3>Collect your knowledge</h3><p>Organize source material for the work you want your tools to do.</p></div></article>
+          <article><span>02</span><div><h3>Shape an experience</h3><p>Build a Flow or Agent and refine it in your workspace.</p></div></article>
+          <article><span>03</span><div><h3>Publish a Suite</h3><p>Bundle tools into a shareable home for customers or your team.</p></div></article>
+        </div>
+      </div>
+    </section>
+
+    <section className="landing-ai" id="your-ai">
+      <div className="landing-ai-mark">✦</div>
+      <div>
+        <p className="landing-eyebrow">YOUR AI, YOUR CHOICE</p>
+        <h2>Use your own key, or choose shared usage.</h2>
+        <p>Add your own OpenAI key for your tools. If you prefer the app’s shared key, eligible free usage and subscription options are available, with usage tracked in your workspace.</p>
+      </div>
+      <a className="button subtle" href="#how-it-works">See how it works <span>→</span></a>
+    </section>
+
+    <footer className="landing-footer">
+      <Link className="brand" to="/" aria-label="Morrow Studio home">{brandMark}</Link>
+      <p>Make your expertise go further.</p>
+      <div><Link to="/login">Sign in</Link><Link to={startPath}>{user ? "Workspace" : "Create account"}</Link></div>
+      <small>© {new Date().getFullYear()} Morrow Studio</small>
+    </footer>
+  </main>;
+}
+
 const navigation = [
   { id: "overview", label: "Overview", icon: "⌂", group: "WORKSPACE" },
   { id: "openai-key", label: "OpenAI API key", icon: "⚿", group: "WORKSPACE" },
@@ -1342,6 +1465,7 @@ export default function App() {
   const requestedPath = new URLSearchParams(location.search).get("returnTo") || "/workspace";
   const returnTo = requestedPath.startsWith("/") && !requestedPath.startsWith("//") ? requestedPath : "/workspace";
   return <Routes>
+    <Route path="/" element={<LandingPage user={user} />} />
     <Route path="/suite/:slug" element={<PublicSuite user={user} />} />
     <Route path="/login" element={user ? <Navigate to={returnTo} replace /> : <AuthPage mode="login" onLogin={setUser} />} />
     <Route path="/register" element={user ? <Navigate to={returnTo} replace /> : <AuthPage mode="register" onLogin={setUser} />} />
